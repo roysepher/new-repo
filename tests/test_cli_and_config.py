@@ -3,7 +3,7 @@ import pytest
 from taskapi import create_app
 from taskapi.config import ProductionConfig, normalize_database_url, parse_origins
 from taskapi.extensions import db
-from taskapi.models import Task, User
+from taskapi.models import Habit, Task, User
 
 
 def count(model):
@@ -24,7 +24,7 @@ def test_seed_is_idempotent_and_gives_three_pages(app, client):
     second = runner.invoke(args=["seed"])
     assert second.exit_code == 0, second.output
     assert "already exists" in second.output
-    assert count(User) == 2 and count(Task) == 28
+    assert count(User) == 2 and count(Task) == 28 and count(Habit) == 15
 
     token = client.post("/auth/login", json={"username": "demo", "password": "demo-password-1"}
                         ).get_json()["access_token"]
@@ -35,6 +35,11 @@ def test_seed_is_idempotent_and_gives_three_pages(app, client):
     assert len(page3["items"]) == 5
     assert any(t["done"] for t in page1["items"]) and not all(t["done"] for t in page1["items"])
     assert any(t["due_date"] for t in page1["items"])
+    habit_page = client.get(
+        "/api/home/day?date=2026-12-24&page=2",
+        headers=headers,
+    ).get_json()
+    assert (habit_page["total"], habit_page["pages"], len(habit_page["habits"])) == (12, 2, 2)
 
     # demo gets 403 on other's tasks
     other = client.post("/auth/login", json={"username": "other", "password": "other-password-1"})
@@ -52,7 +57,7 @@ def test_seed_reset_restores_the_demo_data(app, client):
     assert count(Task) == 27
     result = runner.invoke(args=["seed", "--reset"])
     assert result.exit_code == 0, result.output
-    assert count(User) == 2 and count(Task) == 28
+    assert count(User) == 2 and count(Task) == 28 and count(Habit) == 15
 
 
 def test_parse_origins():

@@ -97,6 +97,37 @@ def check_due_date(value):
         return None, "must be a real calendar date in YYYY-MM-DD format"
 
 
+HABIT_INTERVALS = ("daily", "weekdays", "weekends", "weekly", "3x-week")
+HABIT_ICONS = ("run", "book", "water", "journal", "meditation")
+
+
+def check_habit_interval(value):
+    if not isinstance(value, str):
+        return None, "must be a string"
+    if value not in HABIT_INTERVALS:
+        return None, f"must be one of: {', '.join(HABIT_INTERVALS)}"
+    return value, None
+
+
+def check_habit_icon(value):
+    if not isinstance(value, str):
+        return None, "must be a string"
+    if value not in HABIT_ICONS:
+        return None, f"must be one of: {', '.join(HABIT_ICONS)}"
+    return value, None
+
+
+def check_tracking_since(value):
+    if value is None:
+        return None, "is required"
+    if not isinstance(value, str) or not DATE_PATTERN.fullmatch(value):
+        return None, "must be a date in YYYY-MM-DD format"
+    try:
+        return date.fromisoformat(value), None
+    except ValueError:
+        return None, "must be a real calendar date in YYYY-MM-DD format"
+
+
 TASK_FIELDS = {
     "title": check_title,
     "description": check_description,
@@ -130,6 +161,54 @@ def validate_task(data, partial):
             "Send at least one of: " + ", ".join(TASK_FIELDS) + ".",
         )
     return values
+
+
+HABIT_FIELDS = {
+    "title": check_title,
+    "description": check_description,
+    "intervals": check_habit_interval,
+    "icon": check_habit_icon,
+    "trackingSince": check_tracking_since,
+}
+
+
+def validate_habit(data, partial=False):
+    """Validate and normalize a create or partial-update habit body."""
+    values, errors = {}, {}
+    for name, check in HABIT_FIELDS.items():
+        if name not in data:
+            if not partial and name != "description":
+                errors[name] = "is required"
+            continue
+        value, error = check(data[name])
+        if error:
+            errors[name] = error
+        else:
+            values[name] = value
+    if errors:
+        raise ValidationError(errors)
+    if partial and not values:
+        raise APIError(
+            400,
+            "validation_error",
+            "Send at least one of: " + ", ".join(HABIT_FIELDS) + ".",
+        )
+
+    model_fields = {
+        "title": "title",
+        "description": "description",
+        "intervals": "intervals",
+        "icon": "icon",
+        "trackingSince": "tracking_since",
+    }
+    normalized = {
+        model_name: values[api_name]
+        for api_name, model_name in model_fields.items()
+        if api_name in values
+    }
+    if not partial:
+        normalized.setdefault("description", None)
+    return normalized
 
 
 # Query strings ---------------------------------------------------------------

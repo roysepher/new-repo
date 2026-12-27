@@ -2,6 +2,7 @@
 import os
 
 from flask import Flask
+from sqlalchemy import inspect, text
 
 from .commands import register_commands
 from .config import get_config
@@ -43,5 +44,19 @@ def create_app(config_name=None):
     if app.config["CREATE_TABLES_ON_STARTUP"]:
         with app.app_context():
             db.create_all()  # kept simple on purpose; your BE106 API uses migrations
+            _ensure_habit_create_columns()
 
     return app
+
+
+def _ensure_habit_create_columns():
+    columns = {column["name"] for column in inspect(db.engine).get_columns("habits")}
+    with db.engine.begin() as connection:
+        if "intervals" not in columns:
+            connection.execute(text(
+                "ALTER TABLE habits ADD COLUMN intervals VARCHAR(20) NOT NULL DEFAULT 'daily'"
+            ))
+        if "icon" not in columns:
+            connection.execute(text(
+                "ALTER TABLE habits ADD COLUMN icon VARCHAR(32) NOT NULL DEFAULT 'run'"
+            ))

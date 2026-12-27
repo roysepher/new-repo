@@ -1,12 +1,16 @@
 # fe103-reference-api
 
-A small, working task API for FE103. You can build your React frontend against it.
+A small task API for FE103, with authenticated habit read endpoints for
+`tasks-frontend`.
 
-It follows the same conventions as the API you built in BE106:
+The task endpoints follow the same conventions as the API you built in BE106:
 - a Flask application factory;
 - JWT Bearer login;
 - one user-owned resource with CRUD and pagination;
 - one error shape.
+
+The habit endpoints use the same authentication and error conventions and
+provide the home-day list and habit detail data expected by the frontend.
 
 It also has **CORS** turned on, so a React app running in the browser can call it.
 
@@ -65,7 +69,7 @@ Add `--debug` to reload the server when you change the code.
 
 To start over, you have two choices:
 - delete `instance/taskapi.db` to remove everything;
-- run `flask --app taskapi seed --reset` to restore only the demo users and their tasks.
+- run `flask --app taskapi seed --reset` to restore the demo users, tasks, and habits.
 
 To make a random secret for `JWT_SECRET`:
 
@@ -75,10 +79,10 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
 
 ## Demo users
 
-| Username | Password | Tasks | Use it for |
-|---|---|---|---|
-| `demo` | `demo-password-1` | 25: some done, some not; some with due dates | Your main test account. 3 pages at `per_page=10`. |
-| `other` | `other-password-1` | 3 | The "not yours" case. `demo` gets **403** on these tasks. |
+| Username | Password | Tasks | Habits | Use it for |
+|---|---|---|---|---|
+| `demo` | `demo-password-1` | 25: some done, some not; some with due dates | 12 | Main test account; 3 task pages and 2 habit pages at `per_page=10`. |
+| `other` | `other-password-1` | 3 | 3 | The "not yours" case. `demo` gets **403** for this user's tasks and habits. |
 
 About the seed data:
 - **Task ids.** On a fresh database, demo's tasks are ids 1-25 and other's are ids 26-28. `flask seed` prints the ids.
@@ -107,6 +111,11 @@ These rules apply to every endpoint:
 | GET | `/tasks/<id>` | Bearer | none | `200` task | 401, `403 forbidden`, `404 not_found` |
 | PATCH | `/tasks/<id>` | Bearer | any of `title`, `description`, `done`, `due_date` | `200` task (updated) | `400 validation_error`, 401, `403 forbidden`, `404 not_found` |
 | DELETE | `/tasks/<id>` | Bearer | none | `204` (empty body) | 401, `403 forbidden`, `404 not_found` |
+| GET | `/api/home/day?date=YYYY-MM-DD&page=1&per_page=10` | Bearer | none | `200` home-day object with paginated `habits` | `400 validation_error` (fields: `date`, `page`, `per_page`), 401 |
+| POST | `/api/habits` | Bearer | `{"title", "description"?, "intervals", "icon", "trackingSince"}` | `201` created habit | `400 validation_error`, 401 |
+| GET | `/api/habits/<id>` | Bearer | none | `200` habit | 401, `403 forbidden`, `404 habit_not_found` |
+| PATCH | `/api/habits/<id>` | Bearer | any of `title`, `description`, `intervals`, `icon`, `trackingSince` | `200` updated habit | `400 validation_error`, 401, `403 forbidden`, `404 habit_not_found` |
+| DELETE | `/api/habits/<id>` | Bearer | none | `204` (empty body) | 401, `403 forbidden`, `404 habit_not_found` |
 
 ### The task object
 
@@ -134,6 +143,41 @@ These rules apply to every endpoint:
 
 Keys that aren't task fields, such as `id` or `owner_id`, are ignored in POST and PATCH bodies. A PATCH that contains none of the four task fields gets `400 validation_error`.
 
+### Habit object and home-day response
+
+`GET /api/habits/<id>` returns:
+
+```json
+{
+  "id": 1,
+  "title": "Morning walk",
+  "trackingSince": "2026-11-24",
+  "description": "Take a short walk outside.",
+  "intervals": "daily",
+  "icon": "run"
+}
+```
+
+`POST /api/habits` requires a non-empty `title` (up to 120 characters),
+`intervals` (`daily`, `weekdays`, `weekends`, `weekly`, or `3x-week`),
+`icon` (`run`, `book`, `water`, `journal`, or `meditation`), and a real
+`trackingSince` date in `YYYY-MM-DD` format. `description` is optional,
+accepts a string up to 1000 characters or `null`, and blank text is stored
+as `null`. The authenticated user owns the created habit; client-supplied
+ownership fields are ignored. A successful create returns the habit with
+status `201`.
+
+`PATCH /api/habits/<id>` accepts any non-empty subset of `title`,
+`description`, `intervals`, `icon`, and `trackingSince`. Omitted fields remain
+unchanged; `description: null` clears the description. Supplied values use the
+same validation rules as create, and the response is the updated habit with
+status `200`.
+
+`GET /api/home/day` returns `selectedDate`, the authenticated `user`, a
+five-entry `stripDays` array (`date`, `weekday`, `day`, and `selected`), and
+the user's paginated habits, each with the same habit fields above. Its
+pagination fields are `page`, `per_page`, `total`, and `pages`.
+
 ### Users and passwords
 
 - **`username`:** 3-30 characters. Spaces at the ends are trimmed, and usernames are case-sensitive (`Demo` is not `demo`).
@@ -149,17 +193,18 @@ Keys that aren't task fields, such as `id` or `owner_id`, are ignored in POST an
 
 ### Pagination
 
-- **Parameters:** `GET /tasks?page=2&per_page=10`. The defaults are `page=1` and `per_page=10`; `per_page` can be at most 50.
-- **What you get:** only your own tasks, ordered by `id` (oldest first).
-- **`pages`:** the number of pages (0 when you have no tasks).
-- **A page past the end** returns `200` with `"items": []`. It is not an error.
+- **Parameters:** `GET /tasks?page=2&per_page=10` and `GET /api/home/day?date=YYYY-MM-DD&page=2&per_page=10`. The defaults are `page=1` and `per_page=10`; `per_page` can be at most 50.
+- **What you get:** only your own tasks or habits, ordered by `id` (oldest first).
+- **`pages`:** the number of pages (0 when there are no tasks or habits).
+- **A page past the end** returns `200` with an empty `items` array for tasks or an empty `habits` array for the home endpoint. It is not an error.
 - **Bad values** (`page=0`, `per_page=51`, `per_page=abc`) return `400 validation_error`, with `fields.page` or `fields.per_page`.
 
-### 403 or 404 for someone else's task?
+### 403 or 404 for someone else's task or habit?
 
 This API answers:
-- `403 forbidden` when the task exists but belongs to another user;
-- `404 not_found` when no task has that id.
+- `403 forbidden` when the task or habit exists but belongs to another user;
+- `404 not_found` when no task has that id;
+- `404 habit_not_found` when no habit has that id.
 
 Some APIs answer 404 in both cases, so they never reveal which ids exist. Your own BE106 API may be one of them. Both are valid choices, and your frontend should handle both.
 
@@ -191,6 +236,7 @@ Your code should branch on `code`, which is stable. `message` is for people and 
 | 401 | `invalid_credentials` | Login with a wrong username or password. |
 | 403 | `forbidden` | The task belongs to another user. |
 | 404 | `not_found` | No task has that id, or no route matches the path. |
+| 404 | `habit_not_found` | No habit has that id. |
 | 405 | `method_not_allowed` | The method is wrong for this path. The `Allow` header lists the right ones. |
 | 409 | `username_taken` | Registering a username that already exists. |
 | 413 | `request_entity_too_large` | The body is over 1 MB. |
@@ -320,12 +366,12 @@ fe103-reference-api/
     __init__.py       create_app: config, extensions, blueprints, error handlers, CLI
     config.py         DevelopmentConfig, TestingConfig, ProductionConfig
     extensions.py     db (Flask-SQLAlchemy) and cors (flask-cors)
-    models.py         User and Task
+    models.py         User, Task, and Habit
     errors.py         the error shape and the JSON error handlers
     security.py       password hashing, JWT tokens, @auth_required
     validation.py     input checks that build the "fields" object
     commands.py       flask init-db and flask seed
-    routes/           one blueprint each: health, auth, users, tasks
+    routes/           blueprints for health, auth, users, tasks, home, and habits
   tests/              the pytest suite
   start.sh            container start: init-db, seed, gunicorn
   Dockerfile
@@ -338,10 +384,10 @@ fe103-reference-api/
 ## Troubleshooting
 
 - **`address already in use` on port 8000.** Something else is using that port.
-  - Locally: run `flask --app taskapi run --port 8001`.
-  - With Docker: change `"8000:8000"` in `docker-compose.yml` to `"8001:8000"`.
+  - Locally: run `flask --app taskapi run --port 8000`.
+  - With Docker: use the `"8000:8000"` mapping in `docker-compose.yml`.
 
-  Then use `http://localhost:8001` as your API URL.
+  Then use `http://localhost:8000` as your API URL.
 - **`env file .env not found` from docker compose.** Copy `.env.example` to `.env` first.
 - **Requests to port 5000 on macOS answer 403 and never reach Flask.** That is AirPlay Receiver. Use `--port 8000`.
 - **The Vite proxy says `ECONNREFUSED ::1:8000`.** Node looked up `localhost` as the IPv6 address. Use `http://127.0.0.1:8000` as the proxy target.

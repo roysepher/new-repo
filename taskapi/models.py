@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from .extensions import db
 
@@ -23,6 +23,7 @@ class User(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     tasks = db.relationship("Task", back_populates="owner", cascade="all, delete-orphan")
+    habits = db.relationship("Habit", back_populates="owner", cascade="all, delete-orphan")
 
     def to_dict(self):
         return {"id": self.id, "username": self.username, "display_name": self.display_name}
@@ -50,4 +51,28 @@ class Task(db.Model):
             "due_date": self.due_date.isoformat() if self.due_date else None,
             "created_at": iso_utc(self.created_at),
             "owner_id": self.owner_id,
+        }
+
+
+class Habit(db.Model):
+    __tablename__ = "habits"
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(120), nullable=False)
+    description = db.Column(db.String(1000))
+    intervals = db.Column(db.String(20), nullable=False, default="daily")
+    icon = db.Column(db.String(32), nullable=False, default="run")
+    tracking_since = db.Column(db.Date, nullable=False, default=date.today)
+    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+
+    owner = db.relationship("User", back_populates="habits")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "title": self.title,
+            "trackingSince": self.tracking_since.isoformat(),
+            "description": self.description,
+            "intervals": self.intervals,
+            "icon": self.icon,
         }
