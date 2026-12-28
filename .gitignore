@@ -6,3 +6,5 @@ __pycache__/
 instance/
 *.db
 .pytest_cache/
+.neon
+node_modules/
