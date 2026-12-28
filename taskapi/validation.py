@@ -11,6 +11,7 @@ from flask import request
 from .errors import APIError, ValidationError
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def get_json_object():
@@ -43,6 +44,15 @@ def _text(value, minimum, maximum, required=True):
 
 def check_username(value):
     return _text(value, 3, 30)
+
+
+def check_email(value):
+    email, error = _text(value, 3, 254)
+    if error:
+        return None, error
+    if not EMAIL_PATTERN.fullmatch(email):
+        return None, "must be a valid email address"
+    return email.casefold(), None
 
 
 def check_password(value):

@@ -64,8 +64,8 @@ OTHER_HABITS = [
 ]
 
 SEED_USERS = [
-    ("demo", "demo-password-1", "Demo User", DEMO_TASKS),
-    ("other", "other-password-1", "Other User", OTHER_TASKS),
+    ("demo", "demo@example.test", "demo-password-1", "Demo User", DEMO_TASKS),
+    ("other", "other@example.test", "other-password-1", "Other User", OTHER_TASKS),
 ]
 
 
@@ -91,13 +91,15 @@ def seed_database(reset=False, echo=print):
     """Create demo users, tasks, and habits without duplicating existing data."""
     db.create_all()
     today = date.today()
-    for username, password, display_name, tasks in SEED_USERS:
+    for username, email, password, display_name, tasks in SEED_USERS:
         user = db.session.execute(db.select(User).filter_by(username=username)).scalar_one_or_none()
         if user is not None and reset:
             db.session.delete(user)  # its tasks go with it
             db.session.flush()
             user = None
         if user is not None:
+            if user.email is None:
+                user.email = email
             added_habits = seed_habits(user, today)
             echo(
                 f"{username}: already exists ({len(user.tasks)} tasks); "
@@ -105,7 +107,7 @@ def seed_database(reset=False, echo=print):
             )
             continue
 
-        user = User(username=username, display_name=display_name,
+        user = User(username=username, email=email, display_name=display_name,
                     password_hash=hash_password(password))
         db.session.add(user)
         db.session.flush()  # gives the user an id

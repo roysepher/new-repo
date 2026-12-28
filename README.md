@@ -79,15 +79,16 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
 
 ## Demo users
 
-| Username | Password | Tasks | Habits | Use it for |
-|---|---|---|---|---|
-| `demo` | `demo-password-1` | 25: some done, some not; some with due dates | 12 | Main test account; 3 task pages and 2 habit pages at `per_page=10`. |
-| `other` | `other-password-1` | 3 | 3 | The "not yours" case. `demo` gets **403** for this user's tasks and habits. |
+| Email | Username | Password | Tasks | Habits | Use it for |
+|---|---|---|---|---|---|
+| `demo@example.test` | `demo` | `demo-password-1` | 25: some done, some not; some with due dates | 12 | Main test account; 3 task pages and 2 habit pages at `per_page=10`. |
+| `other@example.test` | `other` | `other-password-1` | 3 | 3 | The "not yours" case. `demo` gets **403** for this user's tasks and habits. |
 
 About the seed data:
 - **Task ids.** On a fresh database, demo's tasks are ids 1-25 and other's are ids 26-28. `flask seed` prints the ids.
 - **Due dates** are counted from the day you seed, so some tasks are overdue and some are upcoming.
-- **Running it again.** `flask seed` never duplicates anything and leaves existing demo users alone. `--reset` deletes and recreates them.
+- **Running it again.** `flask seed` never duplicates data; for an existing demo account it fills in the sample email if missing. `--reset` deletes and recreates demo users and their data.
+- **Upgrading an existing local database.** Run `flask --app taskapi seed` once after updating; it assigns the demo accounts their `@example.test` email addresses.
 - **Docker** runs `flask seed` at every start, because `SEED_DEMO_DATA=1` in `docker-compose.yml`.
 - **Deploying.** These passwords are public. If you deploy this API and don't want anyone logging in as `demo`, set `SEED_DEMO_DATA=0`.
 
@@ -102,10 +103,10 @@ These rules apply to every endpoint:
 | Method | Path | Auth | Request body | Success | Errors |
 |---|---|---|---|---|---|
 | GET | `/health` | none | none | `200` `{"status": "ok"}` | none |
-| POST | `/auth/register` | none | `{"username", "password"}` | `201` `{"id", "username"}` | `400 validation_error` (fields: `username`, `password`), `409 username_taken` |
-| POST | `/auth/login` | none | `{"username", "password"}` | `200` `{"access_token", "token_type": "Bearer", "expires_in": 3600}` | `400 validation_error`, `401 invalid_credentials` (same message for a wrong username or a wrong password) |
-| GET | `/users/me` | Bearer | none | `200` `{"id", "username", "display_name"}` | 401 |
-| PATCH | `/users/me` | Bearer | `{"display_name"}` (a string, or `null` to clear it) | `200` `{"id", "username", "display_name"}` | `400 validation_error`, 401 |
+| POST | `/auth/register` | none | `{"username", "email", "password"}` | `201` `{"id", "username", "email"}` | `400 validation_error` (fields: `username`, `email`, `password`), `409 username_taken` or `email_taken` |
+| POST | `/auth/login` | none | `{"email", "password"}` | `200` `{"access_token", "token_type": "Bearer", "expires_in": 3600}` | `400 validation_error`, `401 invalid_credentials` (same message for a wrong email or a wrong password) |
+| GET | `/users/me` | Bearer | none | `200` `{"id", "username", "email", "display_name"}` | 401 |
+| PATCH | `/users/me` | Bearer | `{"display_name"}` (a string, or `null` to clear it) | `200` `{"id", "username", "email", "display_name"}` | `400 validation_error`, 401 |
 | GET | `/tasks?page=1&per_page=10` | Bearer | none | `200` `{"items": [task, ...], "page", "per_page", "total", "pages"}` | `400 validation_error` (fields: `page`, `per_page`), 401 |
 | POST | `/tasks` | Bearer | `{"title", "description"?, "done"?, "due_date"?}` | `201` task | `400 validation_error`, 401 |
 | GET | `/tasks/<id>` | Bearer | none | `200` task | 401, `403 forbidden`, `404 not_found` |
@@ -181,6 +182,7 @@ pagination fields are `page`, `per_page`, `total`, and `pages`.
 ### Users and passwords
 
 - **`username`:** 3-30 characters. Spaces at the ends are trimmed, and usernames are case-sensitive (`Demo` is not `demo`).
+- **`email`:** a valid email address, normalized to lowercase and unique.
 - **`password`:** 8-128 characters. The API stores only a hash (werkzeug `generate_password_hash`), never the password itself.
 - **`display_name`:** 1-60 characters, or `null`. It is `null` until you set it with `PATCH /users/me`. `PATCH /users/me` changes only `display_name` and ignores any other keys.
 
@@ -233,12 +235,13 @@ Your code should branch on `code`, which is stable. `message` is for people and 
 | 401 | `missing_token` | No `Authorization` header. |
 | 401 | `invalid_token` | The header isn't `Bearer <token>`, or the token was changed, signed with another secret, or its user no longer exists. |
 | 401 | `token_expired` | The token is older than `TOKEN_TTL_MINUTES`. Log in again. |
-| 401 | `invalid_credentials` | Login with a wrong username or password. |
-| 403 | `forbidden` | The task belongs to another user. |
+| 401 | `invalid_credentials` | Login with a wrong email or password. |
+| 403 | `forbidden` | The task or habit belongs to another user. |
 | 404 | `not_found` | No task has that id, or no route matches the path. |
 | 404 | `habit_not_found` | No habit has that id. |
 | 405 | `method_not_allowed` | The method is wrong for this path. The `Allow` header lists the right ones. |
 | 409 | `username_taken` | Registering a username that already exists. |
+| 409 | `email_taken` | Registering an email address that already exists. |
 | 413 | `request_entity_too_large` | The body is over 1 MB. |
 | 500 | `internal_error` | A bug or a database problem. Check the server logs. |
 
@@ -250,19 +253,19 @@ These examples use `http://localhost:8000`. On Windows, run them in WSL, as in B
 # Register a new user
 curl -i -X POST http://localhost:8000/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"username": "maya", "password": "maya-password-1"}'
-# 201  {"id":3,"username":"maya"}
+  -d '{"username": "maya", "email": "maya@example.test", "password": "maya-password-1"}'
+# 201  {"id":3,"username":"maya","email":"maya@example.test"}
 
 # Log in as demo
 curl -s -X POST http://localhost:8000/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username": "demo", "password": "demo-password-1"}'
+  -d '{"email": "demo@example.test", "password": "demo-password-1"}'
 # {"access_token":"eyJhbGciOi...","token_type":"Bearer","expires_in":3600}
 
 # The same login, keeping the token in a shell variable for the next commands
 TOKEN=$(curl -s -X POST http://localhost:8000/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username": "demo", "password": "demo-password-1"}' \
+  -d '{"email": "demo@example.test", "password": "demo-password-1"}' \
   | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
 
 # List page 1 of demo's tasks

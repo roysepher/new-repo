@@ -24,9 +24,13 @@ def signup(client):
     """signup("alice") registers and logs in a user; returns the auth headers."""
 
     def _signup(username="alice", password="alice-password-1"):
-        response = client.post("/auth/register", json={"username": username, "password": password})
+        email = f"{username}@example.test"
+        response = client.post(
+            "/auth/register",
+            json={"username": username, "email": email, "password": password},
+        )
         assert response.status_code == 201, response.get_json()
-        response = client.post("/auth/login", json={"username": username, "password": password})
+        response = client.post("/auth/login", json={"email": email, "password": password})
         assert response.status_code == 200, response.get_json()
         return {"Authorization": "Bearer " + response.get_json()["access_token"]}
 

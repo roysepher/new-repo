@@ -7,57 +7,108 @@ from taskapi.extensions import db
 from taskapi.models import User
 
 
-def login(client, username="alice", password="alice-password-1"):
-    return client.post("/auth/login", json={"username": username, "password": password})
+def login(client, email="alice@example.test", password="alice-password-1"):
+    return client.post("/auth/login", json={"email": email, "password": password})
 
 
 # Register --------------------------------------------------------------------
 
 def test_register_success(client):
-    response = client.post("/auth/register", json={"username": "alice", "password": "alice-password-1"})
+    response = client.post("/auth/register", json={
+        "username": "alice",
+        "email": "alice@example.test",
+        "password": "alice-password-1",
+    })
     assert response.status_code == 201
     body = response.get_json()
-    assert body == {"id": body["id"], "username": "alice"}
+    assert body == {
+        "id": body["id"],
+        "username": "alice",
+        "email": "alice@example.test",
+    }
     assert isinstance(body["id"], int)
 
 
 def test_register_stores_only_a_hash(client, app):
-    client.post("/auth/register", json={"username": "alice", "password": "alice-password-1"})
+    client.post("/auth/register", json={
+        "username": "alice",
+        "email": "alice@example.test",
+        "password": "alice-password-1",
+    })
     user = db.session.execute(db.select(User).filter_by(username="alice")).scalar_one()
     assert user.password_hash != "alice-password-1"
     assert "alice-password-1" not in user.password_hash
 
 
+def test_register_normalizes_email(client):
+    response = client.post("/auth/register", json={
+        "username": "alice",
+        "email": " Alice@Example.Test ",
+        "password": "alice-password-1",
+    })
+    assert response.status_code == 201
+    assert response.get_json()["email"] == "alice@example.test"
+    assert login(client).status_code == 200
+
+
 def test_register_validation_lists_each_field(client):
-    response = client.post("/auth/register", json={"username": "al", "password": "short"})
+    response = client.post("/auth/register", json={
+        "username": "al",
+        "email": "not-an-email",
+        "password": "short",
+    })
     error = assert_error(response, 400, "validation_error")
     assert error["fields"] == {
         "username": "must be between 3 and 30 characters",
+        "email": "must be a valid email address",
         "password": "must be at least 8 characters",
     }
 
 
 def test_register_missing_fields(client):
     error = assert_error(client.post("/auth/register", json={}), 400, "validation_error")
-    assert error["fields"] == {"username": "is required", "password": "is required"}
+    assert error["fields"] == {
+        "username": "is required",
+        "email": "is required",
+        "password": "is required",
+    }
 
 
 def test_register_username_too_long(client):
-    response = client.post("/auth/register", json={"username": "a" * 31, "password": "long-enough-1"})
+    response = client.post("/auth/register", json={
+        "username": "a" * 31,
+        "email": "alice@example.test",
+        "password": "long-enough-1",
+    })
     error = assert_error(response, 400, "validation_error")
     assert set(error["fields"]) == {"username"}
 
 
 def test_register_duplicate_username_is_409(client):
-    body = {"username": "alice", "password": "alice-password-1"}
+    body = {
+        "username": "alice",
+        "email": "alice@example.test",
+        "password": "alice-password-1",
+    }
     assert client.post("/auth/register", json=body).status_code == 201
     assert_error(client.post("/auth/register", json=body), 409, "username_taken")
+
+
+def test_register_duplicate_email_is_409(client):
+    body = {"username": "alice", "email": "alice@example.test", "password": "alice-password-1"}
+    assert client.post("/auth/register", json=body).status_code == 201
+    body["username"] = "another"
+    assert_error(client.post("/auth/register", json=body), 409, "email_taken")
 
 
 # Login -----------------------------------------------------------------------
 
 def test_login_success(client, app):
-    client.post("/auth/register", json={"username": "alice", "password": "alice-password-1"})
+    client.post("/auth/register", json={
+        "username": "alice",
+        "email": "alice@example.test",
+        "password": "alice-password-1",
+    })
     response = login(client)
     assert response.status_code == 200
     body = response.get_json()
@@ -69,9 +120,13 @@ def test_login_success(client, app):
 
 
 def test_login_wrong_password_and_unknown_user_look_the_same(client):
-    client.post("/auth/register", json={"username": "alice", "password": "alice-password-1"})
+    client.post("/auth/register", json={
+        "username": "alice",
+        "email": "alice@example.test",
+        "password": "alice-password-1",
+    })
     wrong_password = login(client, password="not-the-password")
-    unknown_user = login(client, username="nobody")
+    unknown_user = login(client, email="nobody@example.test")
     assert_error(wrong_password, 401, "invalid_credentials")
     assert_error(unknown_user, 401, "invalid_credentials")
     assert wrong_password.get_json() == unknown_user.get_json()
@@ -79,7 +134,20 @@ def test_login_wrong_password_and_unknown_user_look_the_same(client):
 
 def test_login_missing_fields_is_400(client):
     error = assert_error(client.post("/auth/login", json={}), 400, "validation_error")
-    assert set(error["fields"]) == {"username", "password"}
+    assert set(error["fields"]) == {"email", "password"}
+
+
+def test_login_accepts_legacy_username_payload(client):
+    client.post("/auth/register", json={
+        "username": "alice",
+        "email": "alice@example.test",
+        "password": "alice-password-1",
+    })
+    response = client.post(
+        "/auth/login",
+        json={"username": "alice", "password": "alice-password-1"},
+    )
+    assert response.status_code == 200
 
 
 # /users/me and tokens --------------------------------------------------------
@@ -144,7 +212,12 @@ def test_me_with_valid_token(client, signup):
     response = client.get("/users/me", headers=signup())
     assert response.status_code == 200
     body = response.get_json()
-    assert body == {"id": body["id"], "username": "alice", "display_name": None}
+    assert body == {
+        "id": body["id"],
+        "username": "alice",
+        "email": "alice@example.test",
+        "display_name": None,
+    }
 
 
 def test_patch_me_sets_and_clears_display_name(client, signup):

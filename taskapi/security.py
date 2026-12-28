@@ -26,10 +26,11 @@ def _dummy_hash():
     return hash_password("not-a-real-password")
 
 
-def authenticate(username, password):
-    """Return the user if the username and password match, otherwise None."""
+def authenticate(identifier, password, *, by_username=False):
+    """Return the user if the email (or legacy username) and password match."""
+    identity_field = "username" if by_username else "email"
     user = db.session.execute(
-        db.select(User).filter_by(username=username)
+        db.select(User).filter_by(**{identity_field: identifier})
     ).scalar_one_or_none()
     if user is None:
         # Do the same amount of work as a real check, so response times do not

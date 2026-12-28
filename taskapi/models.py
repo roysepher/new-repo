@@ -18,15 +18,23 @@ class User(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(30), unique=True, nullable=False)
+    email = db.Column(db.String(254), nullable=True)
     password_hash = db.Column(db.String(256), nullable=False)
     display_name = db.Column(db.String(60))
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    __table_args__ = (db.Index("uq_users_email", "email", unique=True),)
 
     tasks = db.relationship("Task", back_populates="owner", cascade="all, delete-orphan")
     habits = db.relationship("Habit", back_populates="owner", cascade="all, delete-orphan")
 
     def to_dict(self):
-        return {"id": self.id, "username": self.username, "display_name": self.display_name}
+        return {
+            "id": self.id,
+            "username": self.username,
+            "email": self.email,
+            "display_name": self.display_name,
+        }
 
 
 class Task(db.Model):
